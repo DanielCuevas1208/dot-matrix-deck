@@ -3,6 +3,8 @@ const Emulator = @import("emulator.zig").Emulator;
 const debugger = @import("debugger.zig");
 const frontend = @import("frontend.zig");
 const ppu = @import("ppu.zig");
+const apu = @import("apu.zig");
+const audio_stream = @import("audio_stream.zig");
 
 const c = @cImport({
     @cDefine("SDL_MAIN_HANDLED", "1");
@@ -13,6 +15,44 @@ const frame_cap: u64 = 1 << 24;
 const frame_ms: u32 = 16;
 const fast_forward_frames: u32 = 4;
 const debugger_steps_per_frame: u64 = 8_192;
+const audio_samples_per_callback: u32 = 512;
+
+const AudioDevice = struct {
+    stream: audio_stream.Stream = .init(),
+    device_id: c.SDL_AudioDeviceID = 0,
+
+    fn open(self: *AudioDevice) !void {
+        const desired: c.SDL_AudioSpec = .{
+            .freq = @intCast(apu.sample_rate),
+            .format = c.AUDIO_S16SYS,
+            .channels = 1,
+            .silence = 0,
+            .samples = audio_samples_per_callback,
+            .padding = 0,
+            .callback = audioCallback,
+            .userdata = @ptrCast(self),
+        };
+        var obtained: c.SDL_AudioSpec = undefined;
+        const device = c.SDL_OpenAudioDevice(null, 0, &desired, &obtained, 0);
+        if (device == 0) return error.AudioOpenFailed;
+        self.device_id = device;
+        _ = c.SDL_PauseAudioDevice(device, 0);
+    }
+
+    fn deinit(self: *AudioDevice) void {
+        if (self.device_id != 0) {
+            c.SDL_CloseAudioDevice(self.device_id);
+            self.device_id = 0;
+        }
+    }
+};
+
+fn audioCallback(userdata: ?*anyopaque, buffer: ?*u8, length: c_int) callconv(.c) void {
+    const device: *AudioDevice = @ptrCast(@alignCast(userdata));
+    const samples = @as(usize, @intCast(length)) / @sizeOf(i16);
+    const output: []i16 = @as([*]i16, @ptrCast(@alignCast(buffer.?)))[0..samples];
+    _ = device.stream.fill(output);
+}
 
 const default_key_config = "dmd.keys.conf";
 
@@ -57,6 +97,7 @@ fn usage(program: []const u8) void {
         \\Battery RAM loads from and saves to a .sav file next to the ROM.
         \\Key bindings load from dmd.keys.conf in the working directory.
         \\Pass --keys to use another config file instead.
+        \\Pass --no-audio to disable SDL2 speaker output.
         \\
     , .{program});
 }
@@ -161,6 +202,7 @@ pub fn main(init: std.process.Init) !void {
 
     var keys_path: ?[]const u8 = null;
     var rom_path: ?[]const u8 = null;
+    var audio_enabled = true;
     var index: usize = 1;
     while (index < args.items.len) : (index += 1) {
         const arg = args.items[index];
@@ -171,6 +213,8 @@ pub fn main(init: std.process.Init) !void {
                 std.process.exit(2);
             }
             keys_path = args.items[index];
+        } else if (std.mem.eql(u8, arg, "--no-audio")) {
+            audio_enabled = false;
         } else if (rom_path == null) {
             rom_path = arg;
         } else {
@@ -215,8 +259,19 @@ pub fn main(init: std.process.Init) !void {
     };
     defer allocator.free(resolved);
 
-    if (c.SDL_Init(c.SDL_INIT_VIDEO) != 0) sdlError("SDL_Init failed");
+    const sdl_flags: u32 = if (audio_enabled) c.SDL_INIT_VIDEO | c.SDL_INIT_AUDIO else c.SDL_INIT_VIDEO;
+    if (c.SDL_Init(sdl_flags) != 0) sdlError("SDL_Init failed");
     defer c.SDL_Quit();
+
+    var audio_device: AudioDevice = .{};
+    var audio: ?*AudioDevice = null;
+    if (audio_enabled) {
+        AudioDevice.open(&audio_device) catch |err| {
+            std.debug.print("Audio disabled: {s}\n", .{@errorName(err)});
+        };
+        if (audio_device.device_id != 0) audio = &audio_device;
+    }
+    defer if (audio) |dev| dev.deinit();
 
     const window = c.SDL_CreateWindow(
         "Dot Matrix Deck",
@@ -243,6 +298,10 @@ pub fn main(init: std.process.Init) !void {
 
     var emulator = try Emulator.init(allocator, rom);
     defer emulator.deinit();
+    if (audio) |*dev| {
+        emulator.bus.apu.stream = &dev.stream;
+        emulator.bus.apu.audio_accum = 0;
+    }
 
     const save_path = try savePathFor(allocator, rom_path.?);
     defer allocator.free(save_path);
@@ -289,6 +348,11 @@ pub fn main(init: std.process.Init) !void {
                         },
                         .reset => {
                             emulator.reset();
+                            if (audio) |*dev| {
+                                dev.stream.clear();
+                                emulator.bus.apu.stream = &dev.stream;
+                                emulator.bus.apu.audio_accum = 0;
+                            }
                             syncHeldKeys(&emulator, resolved);
                             dbg.clearBreakpoints();
                             dbg.breakpoint_hit = null;

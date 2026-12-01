@@ -107,9 +107,11 @@ pub const Emulator = struct {
     }
 
     pub fn reset(self: *Emulator) void {
+        const apu_stream = self.bus.apu.stream;
         self.cpu = .{};
         self.bus.ppu = .{};
         self.bus.apu = .{};
+        self.bus.apu.stream = apu_stream;
         self.bus.timer = .{};
         self.bus.joypad = .{};
         self.bus.dma = .{};

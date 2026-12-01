@@ -160,11 +160,11 @@ Acceptance criteria:
 - `zig build test-fixtures -Dsdl2=off` runs twelve bundled ROMs.
 - `zig build run-headless -Dsdl2=off -- fixtures/roms/window.gb --expect pass` checks serial PASS.
 
-## Future milestones
+## Release 0.8: live audio slice
+
+Status: complete.
 
 ### Milestone: `apu-live-playback`
-
-Status: planned.
 
 User-visible outcome: hear channel 2 audio in the SDL2 window.
 
@@ -176,7 +176,20 @@ Acceptance criteria:
 - Keep headless WAV tests passing.
 - Document the latency trade-off in the README.
 
-Verification: `zig build test -Dsdl2=off` and manual run with the demo ROM.
+### Done
+
+- Added `src/audio_stream.zig` with a mono ring buffer for SDL2 playback.
+- Emitted PCM samples from `Apu.tick` at the same 44.1 kHz rate as the WAV fixture.
+- Opened an SDL2 audio device from the windowed frontend with a `--no-audio` switch.
+- Added deterministic tests for the stream and live APU sampling.
+
+### Release evidence
+
+- `zig build test -Dsdl2=off` checks 191 deterministic tests.
+- `zig build run-apu-demo -Dsdl2=off` keeps the committed WAV fixture stable.
+- `zig build run -- <rom.gb>` plays channel 2 when the ROM enables the APU.
+
+## Future milestones
 
 ### Milestone: `debugger-overlay-breakpoints`
 
@@ -194,10 +207,26 @@ Acceptance criteria:
 
 Verification: `zig build test -Dsdl2=off` and `zig build run-debugger-demo -Dsdl2=off`.
 
+### Milestone: `apu-channel-1-registers`
+
+Status: planned.
+
+User-visible outcome: hear pulse channel 1 with sweep from ROMs that use NR10 through NR14.
+
+Bounded deliverable: model channel 1 sweep and length, and mix it into the live stream and WAV demo.
+
+Acceptance criteria:
+
+- Document NR10 sweep behavior with deterministic register tests.
+- Add a headless WAV fixture or extend the demo for channel 1 output.
+- Keep channel 2 WAV bytes and existing APU tests passing.
+
+Verification: `zig build test -Dsdl2=off` and `zig build run-apu-demo -Dsdl2=off`.
+
 ## Known limits
 
 - The core starts at the post-boot state. Boot ROM emulation is out of scope.
-- The SDL2 frontend ships without live audio playback.
+- Live audio uses a fixed SDL2 buffer. Fast forward can drain or overrun the ring buffer.
 - The SDL2 overlay shows registers but does not set breakpoints from the keyboard yet.
 - Only channel 2 has audio output.
 - Save files store external RAM only. The MBC3 real-time clock state is not persisted.

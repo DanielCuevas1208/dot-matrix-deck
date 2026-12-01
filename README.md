@@ -26,6 +26,7 @@ The core splits into small modules with one job each.
 - `src/bus.zig` routes memory between the devices.
 - `src/timer.zig` models divider edges, delayed reloads, and interrupts.
 - `src/apu.zig` models channel 2, a square wave, length, and volume envelope.
+- `src/audio_stream.zig` holds a mono ring buffer for SDL2 playback.
 - `src/ppu.zig` renders graphics, the window layer, scanline modes, and STAT edges.
 - `src/cartridge.zig` loads ROM-only, MBC1, MBC2, MBC3, and MBC5 images.
   It banks memory and drives the MBC3 real-time clock.
@@ -86,6 +87,11 @@ Period zero holds the current volume.
 The frequency timer uses `(2048 - frequency) * 4` CPU cycles.
 The renderer converts CPU cycles to 44.1 kHz with integer arithmetic.
 The WAV output uses centered signed 16-bit mono samples.
+The SDL2 frontend streams the same sample rate through an SDL audio callback.
+The ring buffer holds about 370 milliseconds of audio.
+The frontend refills the buffer while the emulator runs on the main thread.
+Use `--no-audio` when you do not want speaker output.
+Fast forward can overrun the buffer and add latency.
 
 ## Verified hardware
 
@@ -101,7 +107,7 @@ The release includes evidence for each new hardware path.
 | PPU timing | Scanline modes and STAT edge requests |
 | PPU window | WX/WY placement, internal line counter, and stripe pixels |
 | Serial link | Two ROMs exchange bytes through connected emulator instances |
-| APU channel 2 | Register transitions, duty samples, envelope steps, and WAV output |
+| APU channel 2 | Register transitions, duty samples, envelope steps, WAV output, and SDL playback |
 | Debugger | Breakpoint pause, single-step, register report, and SDL2 overlay |
 
 ## Debugger slice
@@ -269,6 +275,7 @@ zig build run -- path/to/rom.gb
 The built-in key map uses Z for A, X for B, Enter for Start, and Shift for Select.
 Arrows move the d-pad.
 P pauses, R resets, F fast-forwards, and ESC quits.
+Pass `--no-audio` to disable speaker output.
 See "Key bindings" below to change the map.
 
 ## Key bindings
@@ -378,7 +385,7 @@ Run every bundled ROM through the headless runner.
 zig build test-fixtures -Dsdl2=off
 ```
 
-The current suite reports 185 deterministic tests and 12 bundled ROMs on Zig 0.16.
+The current suite reports 191 deterministic tests and 12 bundled ROMs on Zig 0.16.
 CI repeats the suite on Ubuntu and Windows.
 
 The CI job also regenerates the WAV fixture and checks its committed bytes.
@@ -394,7 +401,7 @@ The CI job also regenerates the WAV fixture and checks its committed bytes.
 
 Hardware coverage is incomplete.
 Only channel 2 has audio output.
-The SDL2 frontend does not play audio yet.
+Channel 1 sweep is not modeled yet.
 The overlay does not set breakpoints from the keyboard yet.
 Serial links complete at byte boundaries and do not model individual bit clocks.
 The core starts at the post-boot state.
