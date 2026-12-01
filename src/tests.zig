@@ -13,4 +13,5 @@ test {
     _ = @import("serial.zig");
     _ = @import("disasm.zig");
     _ = @import("debugger.zig");
+    _ = @import("audio_stream.zig");
 }

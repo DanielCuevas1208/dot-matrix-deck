@@ -1,4 +1,5 @@
 const std = @import("std");
+const AudioStream = @import("audio_stream.zig").Stream;
 
 pub const clock_hz: u64 = 4_194_304;
 pub const sample_rate: u32 = 44_100;
@@ -20,6 +21,8 @@ pub const Apu = struct {
     frame_cycles: u32 = 0,
     frame_step: u3 = 0,
     sample_phase: u64 = 0,
+    audio_accum: u64 = 0,
+    stream: ?*AudioStream = null,
 
     pub fn read(self: *const Apu, address: u16) u8 {
         return switch (address) {
@@ -41,6 +44,7 @@ pub const Apu = struct {
                 self.frame_cycles = 0;
                 self.frame_step = 0;
                 self.sample_phase = 0;
+                self.audio_accum = 0;
             } else if (!self.powered) {
                 self.powered = true;
             }
@@ -63,7 +67,8 @@ pub const Apu = struct {
         var remaining: u32 = cycles;
         while (remaining != 0) {
             const until_frame = frame_step_cycles - self.frame_cycles;
-            const slice = @min(remaining, until_frame);
+            const until_audio = self.cyclesUntilAudioBoundary();
+            const slice = @min(remaining, @min(until_frame, until_audio));
             self.channel.tick(slice);
             self.frame_cycles += slice;
             remaining -= slice;
@@ -73,6 +78,24 @@ pub const Apu = struct {
                 self.frame_step +%= 1;
                 self.clockFrameSequencer();
             }
+
+            self.advanceAudio(@intCast(slice));
+        }
+    }
+
+    fn cyclesUntilAudioBoundary(self: *const Apu) u32 {
+        if (self.stream == null) return std.math.maxInt(u32);
+        if (self.audio_accum >= clock_hz) return 0;
+        const need = clock_hz - self.audio_accum;
+        return @intCast((need + sample_rate - 1) / sample_rate);
+    }
+
+    fn advanceAudio(self: *Apu, cycles: u32) void {
+        if (self.stream == null) return;
+        self.audio_accum += @as(u64, cycles) * sample_rate;
+        while (self.audio_accum >= clock_hz) {
+            self.audio_accum -= clock_hz;
+            self.stream.?.push(self.sample());
         }
     }
 
@@ -278,4 +301,16 @@ test "sample rendering uses a stable integer clock conversion" {
     try std.testing.expectEqual(@as(i16, 30_720), samples[2]);
     try std.testing.expectEqual(@as(i16, 30_720), samples[3]);
     try std.testing.expectEqual((8 * clock_hz) % sample_rate, apu.sample_phase);
+}
+
+test "live stream receives samples when channel 2 plays" {
+    var stream = AudioStream.init();
+    var apu = Apu{ .stream = &stream };
+    apu.write(0xff16, 0x80);
+    apu.write(0xff17, 0xf0);
+    apu.write(0xff18, 0xff);
+    apu.write(0xff19, 0x87);
+
+    apu.tick(10_000);
+    try std.testing.expect(stream.available() > 0);
 }
